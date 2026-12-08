@@ -119,6 +119,9 @@ urls.Documentation = "https://dewberry.github.io/cosecha"
 urls.Homepage = "https://dewberry.github.io/cosecha"
 urls.Issues = "https://github.com/dewberry/cosecha/issues"
 
+[dependency-groups]
+dev = [ "python-dotenv>=1.2.4,<2" ]
+
 [tool.hatch]
 build.targets.wheel.packages = [
   "src/cosecha",
@@ -469,6 +472,3 @@ filter_commits = false
 tag_pattern = "v[0-9].*"
 topo_order = false
 sort_commits = "oldest"
-
-[dependency-groups]
-dev = ["python-dotenv>=1.2.4,<2"]
