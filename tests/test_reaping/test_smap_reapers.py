@@ -349,15 +349,13 @@ class TestSMAPL4Reaper:
         with pytest.raises(APIError, match=f"rejected the credentials \\(HTTP {status}\\)"):
             SMAPL4Reaper(dates=DATES).reap()
 
-    def test_reap_fetches_granules_in_batches_of_max_workers(self, fetch):
+    def test_reap_fetches_all_granules_with_limited_concurrency(self, fetch):
         SMAPL4Reaper(dates=DATES, max_workers=1).reap()
 
-        # CMR search, two coordinate requests, then one granule per call.
-        assert [len(c.args[0]) for c in fetch.call_args_list] == [1, 1, 1, 1, 1]
-        assert [c.args[0] for c in fetch.call_args_list[3:]] == [
-            [f"{OPENDAP}/00.h5.dap.nc4"],
-            [f"{OPENDAP}/03.h5.dap.nc4"],
-        ]
+        # CMR search, two coordinate requests, then all granules in one call.
+        assert [len(c.args[0]) for c in fetch.call_args_list] == [1, 1, 1, 2]
+        assert fetch.call_args.args[0] == [f"{OPENDAP}/00.h5.dap.nc4", f"{OPENDAP}/03.h5.dap.nc4"]
+        assert fetch.call_args.kwargs["limit_per_host"] == 1
 
     def test_reap_timeout(self, fetch):
         err = ServiceError("", OPENDAP)
@@ -366,7 +364,7 @@ class TestSMAPL4Reaper:
         with pytest.raises(ReaperError, match="timed out after 120 s"):
             SMAPL4Reaper(dates=DATES).reap()
 
-    def test_reap_session_expired_during_batch(self, fetch):
+    def test_reap_session_expired_during_download(self, fetch):
         def relogin(urls, return_type, *, request_kwargs, **kwargs):
             if len(urls) > 1:
                 request_kwargs[0]["middlewares"][0].logins += 1

@@ -411,11 +411,7 @@ class SMAPL4Reaper(GriddedReaper):
         constraint = ";".join(f"/Geophysical_Data/{v}{hyperslab}" for v in self.variables)
         logins = auth.logins
         urls = [u for _, u in granules]
-        blobs: list[bytes] = []
-        # Batches of max_workers: aiohttp's timeout also counts time queued for a connection.
-        for i in range(0, len(urls), self.max_workers):
-            batch = urls[i : i + self.max_workers]
-            blobs += self._fetch_dap(batch, [constraint] * len(batch), auth)
+        blobs = self._fetch_dap(urls, [constraint] * len(urls), auth)
         if auth.logins != logins:
             raise APIError(
                 "NASA Earthdata session expired while downloading, so granules may be mixed "

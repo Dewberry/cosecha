@@ -39,7 +39,7 @@ dependencies = [
   "h5py>=3",
   "pandas>=2",
   "pyarrow>=12",
-  "tiny-retriever>=0.3",
+  "tiny-retriever>=0.4",
   "xarray>=2025.11",
   "zarr>=3",
 ]
@@ -469,3 +469,6 @@ filter_commits = false
 tag_pattern = "v[0-9].*"
 topo_order = false
 sort_commits = "oldest"
+
+[dependency-groups]
+dev = ["python-dotenv>=1.2.4,<2"]
