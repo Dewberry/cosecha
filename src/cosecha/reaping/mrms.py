@@ -230,8 +230,16 @@ class MRMSReaper(GriddedReaper):
             time=[_file_time(file).replace(tzinfo=None)]
         )
         mrms_da = mrms_da.sortby("latitude")
+        ds = mrms_da.to_dataset(name=self.variable)
 
-        return mrms_da.to_dataset(name=self.variable)
+        if self.transformations:
+            # Transform each frame before combining so a spatial subset keeps only the box in
+            # memory. Deep copy drops the reference to the full CONUS array so it can be freed.
+            ds = apply_gridded_transformations(ds, self.transformations)
+            if "spatial_subset" in self.transformations:
+                ds = ds.copy(deep=True)
+
+        return ds
 
     def _fetch_data(self) -> xr.Dataset:
         """Fetch MRMS data from S3.
@@ -279,9 +287,6 @@ class MRMSReaper(GriddedReaper):
         with wrap_errors(ReaperError, "MRMS reaping failed"):
             ds = self._fetch_data()
             ds = ds.rename({k: k.lower() for k in map(str, ds.dims) if k != k.lower()})
-
-            if self.transformations:
-                ds = apply_gridded_transformations(ds, self.transformations)
 
             logger.info(f"Successfully reaped MRMS data: {len(ds.data_vars)} variables")
             return ds

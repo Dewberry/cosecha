@@ -186,21 +186,30 @@ class TestMRMSReaper:
         with pytest.raises(APIError, match="No data could be successfully fetched"):
             reaper._fetch_data()
 
-    def test_reap_with_transformations(self, mocker):
-        """Test _reap applies transformations when provided."""
-        mock_ds = xr.Dataset({"old": (("time", "latitude", "longitude"), [[[1, 2], [3, 4]]])})
-
+    def test_process_single_file_applies_transformations(self, mocker):
+        """Test non-subset transformations are applied per frame."""
         reaper = MRMSReaper(
             dates=("2026-01-01", "2026-01-01"),
-            transformations={"variable_rename": {"old": "new"}},
+            cache_data=True,
+            transformations={"unit_conversions": {"var": 2.0}, "variable_rename": {"var": "new"}},
+            variable="var",
         )
-        mocker.patch.object(reaper, "_fetch_data", return_value=mock_ds)
+        mocker.patch.object(reaper, "cache_dir", MagicMock())
+        reaper.cache_dir.__truediv__.return_value.exists.return_value = True
+        mock_da = xr.DataArray(
+            np.ones((2, 2)),
+            dims=["latitude", "longitude"],
+            coords={"latitude": [40.0, 41.0], "longitude": [260.0, 261.0]},
+        )
+        mocker.patch("xarray.load_dataarray", return_value=mock_da)
 
-        result = reaper.reap()
+        result = reaper._process_single_file(
+            "noaa-mrms-pds/CONUS/var/20260101/MRMS_var_20260101-000000.grib2.gz"
+        )
 
-        assert isinstance(result, xr.Dataset)
-        assert "new" in result.data_vars
-        assert "old" not in result.data_vars
+        assert result is not None
+        assert list(result.data_vars) == ["new"]
+        np.testing.assert_allclose(result["new"].values, 2.0)
 
     def test_process_single_file_retry_then_success(self, mocker):
         """Test _process_single_file succeeds after initial failure with retry."""
@@ -376,6 +385,33 @@ class TestMRMSReaper:
         """Test non-positive interval or interval with latest raises ValueError."""
         with pytest.raises(ValueError, match=match):
             MRMSReaper(dates=dates, interval=interval)
+
+    def test_process_single_file_applies_spatial_subset(self, mocker):
+        """Test each frame is subset on load and doesn't keep the full grid alive."""
+        reaper = MRMSReaper(
+            dates=("2026-11-18 18:10Z", "2026-11-18 18:10Z"),
+            cache_data=True,
+            transformations={"spatial_subset": {"lat_bounds": (40, 41), "lon_bounds": (-99, -98)}},
+        )
+        mocker.patch.object(reaper, "cache_dir", MagicMock())
+        reaper.cache_dir.__truediv__.return_value.exists.return_value = True
+        full = xr.DataArray(
+            np.ones((4, 4), dtype="float32"),
+            dims=["latitude", "longitude"],
+            coords={
+                "latitude": [39.0, 40.0, 41.0, 42.0],
+                "longitude": [260.0, 261.0, 262.0, 263.0],
+            },
+        )
+        mocker.patch("xarray.load_dataarray", return_value=full)
+
+        result = reaper._process_single_file(
+            "noaa-mrms-pds/CONUS/var/20261118/MRMS_var_20261118-181040.grib2.gz"
+        )
+
+        assert result is not None
+        assert result.sizes == {"time": 1, "latitude": 2, "longitude": 2}
+        assert not np.shares_memory(result[reaper.variable].values, full.values)
 
     @pytest.mark.network
     def test_reap_network(self):
