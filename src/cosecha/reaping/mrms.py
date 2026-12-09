@@ -1,4 +1,4 @@
-"""MRMS (Multi-Radar Multi-Sensor) reaper for gridded accumulated precipitation.
+"""MRMS (Multi-Radar Multi-Sensor) reaper for gridded radar and precipitation products.
 
 This module implements reapers for NOAA MRMS data.
 """
@@ -38,7 +38,7 @@ def _file_time(path: str) -> datetime:
 
 
 class MRMSReaper(GriddedReaper):
-    """Reaper for NOAA MRMS gridded precipitation data."""
+    """Reaper for NOAA MRMS gridded products (QPE, reflectivity, rain rate, etc.)."""
 
     def __init__(
         self,
