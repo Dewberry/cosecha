@@ -24,7 +24,7 @@ sources and writing to various formats with optional transformations.
 | `LSRReaper`       | Time series | NWS Local Storm Reports from the Iowa Environmental Mesonet   |
 | `ReservoirReaper` | Time series | USACE CDA reservoir storage, elevation and outflow            |
 | `NWPReaper`       | Gridded     | HRRR, RRFS, RTMA and other NWP models via herbie              |
-| `MRMSReaper`      | Gridded     | NOAA MRMS accumulated precipitation from S3                   |
+| `MRMSReaper`      | Gridded     | NOAA MRMS products (QPE, reflectivity, rain rate) from S3     |
 | `WPCQPFReaper`    | Gridded     | NOAA WPC 2.5 km CONUS 6-hour QPF forecasts                    |
 | `SMAPL4Reaper`    | Gridded     | NASA SMAP L4 9 km 3-hourly soil moisture                      |
 

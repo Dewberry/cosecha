@@ -1,4 +1,4 @@
-"""MRMS (Multi-Radar Multi-Sensor) reaper for gridded accumulated precipitation.
+"""MRMS (Multi-Radar Multi-Sensor) reaper for gridded radar and precipitation products.
 
 This module implements reapers for NOAA MRMS data.
 """
@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import pandas as pd
 import xarray as xr
 
 from cosecha._logging import logger
@@ -29,8 +30,16 @@ from cosecha.reaping.base import GriddedReaper
 __all__ = ["MRMSReaper"]
 
 
+def _file_time(path: str) -> datetime:
+    """Parse the UTC timestamp from an MRMS file name like ``Variable_YYYYMMDD-HHMMSS.grib2.gz``."""
+    timestamp_str = (
+        path.rsplit("/", maxsplit=1)[-1].rsplit("_", maxsplit=1)[-1].split(".", maxsplit=1)[0]
+    )
+    return datetime.strptime(timestamp_str, "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+
+
 class MRMSReaper(GriddedReaper):
-    """Reaper for NOAA MRMS gridded precipitation data."""
+    """Reaper for NOAA MRMS gridded products (QPE, reflectivity, rain rate, etc.)."""
 
     def __init__(
         self,
@@ -38,6 +47,8 @@ class MRMSReaper(GriddedReaper):
         variable: str = "MultiSensor_QPE_01H_Pass2_00.00",
         transformations: dict[str, Any] | None = None,
         cache_data: bool = False,
+        interval: float | None = None,
+        tolerance: float = 90,
     ) -> None:
         """Initialize MRMSReaper.
 
@@ -52,6 +63,12 @@ class MRMSReaper(GriddedReaper):
             Optional transformations to apply to the raw data before returning.
         cache_data : bool, optional
             Whether to cache decompressed MRMS files on disk.
+        interval : float, optional
+            Minutes between selected files, e.g. 10 to take roughly every 10th minute from
+            start_time to end_time. The file nearest each step is used. None (default)
+            returns all files in the range. Not supported with dates="latest".
+        tolerance : float, optional
+            Max seconds between an interval step and the selected file. Default is 90.
 
         Raises
         ------
@@ -67,8 +84,16 @@ class MRMSReaper(GriddedReaper):
                 'dates must be "latest" or a sequence of length 2, e.g. ("2026-01-01 00:00Z", "2026-01-01 18:00Z")'
             )
 
+        if interval is not None:
+            if dates == "latest":
+                raise ValueError('interval is not supported with dates="latest"')
+            if interval <= 0:
+                raise ValueError("interval must be a positive number of minutes")
+
         self.variable = variable
         self.is_latest = dates == "latest"
+        self.interval = timedelta(minutes=interval) if interval is not None else None
+        self.tolerance = timedelta(seconds=tolerance)
 
         if self.is_latest:
             self.end_date = datetime.now(UTC)
@@ -88,11 +113,40 @@ class MRMSReaper(GriddedReaper):
     def _validate_params(self) -> None:
         """Date validation is handled by parse_date_range at construction."""
 
-    def _find_available_files(self) -> list[str]:
-        files_list = []
+    def _select_by_interval(
+        self, files_list: list[tuple[datetime, str]], interval: timedelta
+    ) -> list[str]:
+        """Keep the file nearest each interval step, if it's within tolerance."""
+        targets = pd.date_range(self.start_date, self.end_date, freq=interval)
+        times = pd.DatetimeIndex([file_dt for file_dt, _ in files_list])
+        # Index of the nearest file per step, or -1 if none is within tolerance
+        idx = times.get_indexer(targets, method="nearest", tolerance=self.tolerance)
+        selected = [files_list[i][1] for i in dict.fromkeys(idx[idx >= 0])]
+        skipped = [t.strftime("%Y-%m-%d %H:%M:%SZ") for t in targets[idx < 0]]
 
-        current_date = self.start_date.replace(hour=0, minute=0, second=0, microsecond=0)
-        end_date = self.end_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        if skipped:
+            logger.error(
+                f"No {self.variable} file within {self.tolerance.total_seconds():g}s of "
+                f"{len(skipped)} interval step(s), skipping: {', '.join(skipped)}. "
+                "Try to increase tolerance."
+            )
+
+        if not selected:
+            raise APIError(
+                f"No files found for {self.variable} within tolerance of interval. "
+                "Try to increase tolerance."
+            )
+        return selected
+
+    def _find_available_files(self) -> list[str]:
+        files_list: list[tuple[datetime, str]] = []
+
+        # With an interval, allow files up to `tolerance` outside the range to match the end steps
+        pad = self.tolerance if self.interval else timedelta(0)
+        search_start, search_end = self.start_date - pad, self.end_date + pad
+
+        current_date = search_start.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_date = search_end.replace(hour=0, minute=0, second=0, microsecond=0)
 
         while current_date <= end_date:
             yyyymmdd = current_date.strftime("%Y%m%d")
@@ -112,21 +166,21 @@ class MRMSReaper(GriddedReaper):
 
             for file in available_files:
                 with contextlib.suppress(ValueError, IndexError):
-                    filename = file.split("/")[-1]
-                    # filename looks like: Variable_YYYYMMDD-HHMMSS.grib2.gz
-                    timestamp_str = filename.split("_")[-1].split(".")[0]
-                    file_dt = datetime.strptime(timestamp_str, "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
-
-                    if self.start_date <= file_dt <= self.end_date:
-                        files_list.append(file)
+                    file_dt = _file_time(file)
+                    if search_start <= file_dt <= search_end:
+                        files_list.append((file_dt, file))
 
             current_date += timedelta(days=1)
 
         if not files_list:
             raise APIError(f"No files found for {self.variable} for the requested times.")
 
-        sorted_files = sorted(files_list)
-        return [sorted_files[-1]] if self.is_latest else sorted_files
+        files_list.sort()
+        if self.is_latest:
+            return [files_list[-1][1]]
+        if self.interval is None:
+            return [file for _, file in files_list]
+        return self._select_by_interval(files_list, self.interval)
 
     def _process_single_file(self, file: str) -> xr.Dataset | None:
         # Deterministic filename for cache based on the S3 file path name
@@ -171,10 +225,21 @@ class MRMSReaper(GriddedReaper):
                     data_in = xr.load_dataarray(f.name, engine="cfgrib", decode_timedelta=True)
 
         mrms_da = to_180(data_in)
-        mrms_da = mrms_da.expand_dims("time")
+        # GRIB time drops the seconds, so use the exact timestamp from the file name
+        mrms_da = mrms_da.expand_dims("time").assign_coords(
+            time=[_file_time(file).replace(tzinfo=None)]
+        )
         mrms_da = mrms_da.sortby("latitude")
+        ds = mrms_da.to_dataset(name=self.variable)
 
-        return mrms_da.to_dataset(name=self.variable)
+        if self.transformations:
+            # Transform each frame before combining so a spatial subset keeps only the box in
+            # memory. Deep copy drops the reference to the full CONUS array so it can be freed.
+            ds = apply_gridded_transformations(ds, self.transformations)
+            if "spatial_subset" in self.transformations:
+                ds = ds.copy(deep=True)
+
+        return ds
 
     def _fetch_data(self) -> xr.Dataset:
         """Fetch MRMS data from S3.
@@ -222,9 +287,6 @@ class MRMSReaper(GriddedReaper):
         with wrap_errors(ReaperError, "MRMS reaping failed"):
             ds = self._fetch_data()
             ds = ds.rename({k: k.lower() for k in map(str, ds.dims) if k != k.lower()})
-
-            if self.transformations:
-                ds = apply_gridded_transformations(ds, self.transformations)
 
             logger.info(f"Successfully reaped MRMS data: {len(ds.data_vars)} variables")
             return ds
