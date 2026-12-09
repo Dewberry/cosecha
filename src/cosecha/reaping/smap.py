@@ -24,12 +24,7 @@ from aiohttp import ClientResponseError, hdrs
 from tiny_retriever.exceptions import ServiceError
 
 from cosecha._logging import logger
-from cosecha._utils import (
-    apply_gridded_transformations,
-    import_optional,
-    parse_date_range,
-    wrap_errors,
-)
+from cosecha._utils import apply_gridded_transformations, parse_date_range, wrap_errors
 from cosecha.exceptions import APIError, DataNotFoundError, ReaperError, TransformationError
 from cosecha.reaping.base import GriddedReaper
 
@@ -185,16 +180,6 @@ def _cmr_time(ts: pd.Timestamp) -> str:
 def _load(blob: bytes, group: str | None = None) -> xr.Dataset:
     """Load an OPeNDAP NetCDF-4 response into memory."""
     return xr.load_dataset(io.BytesIO(blob), engine="h5netcdf", group=group, phony_dims="sort")
-
-
-def _index_slice(coord: np.ndarray, bounds: tuple[float, float] | None, label: str) -> slice:
-    """Return the index range of ``coord`` values within ``bounds``."""
-    if bounds is None:
-        return slice(0, coord.size)
-    idx = np.flatnonzero((coord >= bounds[0]) & (coord <= bounds[1]))
-    if idx.size == 0:
-        raise DataNotFoundError(f"spatial_subset {label}={bounds} contains no SMAP cells.")
-    return slice(int(idx[0]), int(idx[-1]) + 1)
 
 
 def _index_slice(coord: np.ndarray, bounds: tuple[float, float] | None, label: str) -> slice:
