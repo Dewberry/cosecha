@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import pandas as pd
 import xarray as xr
 
 from cosecha._logging import logger
@@ -116,16 +117,12 @@ class MRMSReaper(GriddedReaper):
         self, files_list: list[tuple[datetime, str]], interval: timedelta
     ) -> list[str]:
         """Keep the file nearest each interval step, if it's within tolerance."""
-        selected: list[str] = []
-        skipped: list[str] = []
-        target = self.start_date
-        while target <= self.end_date:
-            file_dt, file = min(files_list, key=lambda x, t=target: abs(x[0] - t))
-            if abs(file_dt - target) > self.tolerance:
-                skipped.append(target.strftime("%Y-%m-%d %H:%M:%SZ"))
-            elif file not in selected:
-                selected.append(file)
-            target += interval
+        targets = pd.date_range(self.start_date, self.end_date, freq=interval)
+        times = pd.DatetimeIndex([file_dt for file_dt, _ in files_list])
+        # Index of the nearest file per step, or -1 if none is within tolerance
+        idx = times.get_indexer(targets, method="nearest", tolerance=self.tolerance)
+        selected = [files_list[i][1] for i in dict.fromkeys(idx[idx >= 0])]
+        skipped = [t.strftime("%Y-%m-%d %H:%M:%SZ") for t in targets[idx < 0]]
 
         if skipped:
             logger.error(
